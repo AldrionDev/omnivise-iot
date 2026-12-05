@@ -35,27 +35,56 @@ This section records the current state. It is separate from the
 
 | Field | Value |
 |---|---|
-| CRD ownership mode | **PENDING**: the gate has not been executed |
-| Recorded at (UTC) | PENDING |
-| Recorded by (role) | PENDING |
-| kubeconfig context | PENDING |
-| Homelab k3s server version (`serverVersion.gitVersion`) | **PENDING** |
-| Q10 OWNED confirmation (OWNED only) | PENDING |
-| Evidence snapshot | not yet recorded |
+| CRD ownership mode | **OWNED** |
+| Recorded at (UTC) | 2026-12-05T21:37:26Z |
+| Recorded by (role) | maintainer |
+| kubeconfig context | `default` |
+| Homelab k3s server version (`serverVersion.gitVersion`) | `v1.36.3+k3s1` |
+| Q10 OWNED confirmation (OWNED only) | recorded (see below) |
+| Evidence snapshot | recorded below; `crds` empty because G1 returned `NO_MATCH` |
 
-Until a mode is recorded:
+Gate evidence. All gate steps were read-only; **no cluster mutation occurred**.
 
-- `infra/homelab-monitoring-crds` does not exist, and no CRD workspace exists.
-- The stack must not be applied. Pre-apply gate P9 fails while the mode is
-  PENDING.
+- **G1** — `kubectl --context default get crd -o name | grep monitoring.coreos.com`
+  returned `NO_MATCH`. No `monitoring.coreos.com` CRDs existed on the cluster
+  before OmniVise.
+- **G2** — `kubectl --context default auth can-i create customresourcedefinitions.apiextensions.k8s.io`
+  returned `yes`. The deployer context may create CRDs.
+- **G3** — server version `v1.36.3+k3s1`.
+- **Q10** — the maintainer confirmed in writing that the OmniVise project may own
+  the `monitoring.coreos.com` CRDs on this homelab cluster (see
+  [OWNED confirmation (Q10)](#owned-confirmation-q10)).
+- **G4 and G5 are not applicable.** They run only when G1 matches. Because G1
+  returned `NO_MATCH` there were no live CRDs to snapshot (G4) or hash (G5). The
+  snapshot `crds` array is therefore empty, and G1 `NO_MATCH` is the OWNED
+  evidence.
 
-The mode will be one of `OWNED`, `EXTERNAL`, `BLOCKED`, `BLOCKED/AMBIGUOUS` or
-`INCOMPATIBLE`. `STOP` is an operational instruction, never a recorded mode. When it is
-recorded:
+The pinned reference is unchanged: operator `0.95.2`, CRD chart
+`prometheus-operator-crds 33.0.2`.
 
-1. Replace this table.
-2. Add the snapshot JSON (see [Snapshot record format](#snapshot-record-format)).
-3. Post both to issue #146.
+Snapshot (also posted to issue #146):
+
+```json
+{
+  "gate": "homelab-monitoring-crd-ownership",
+  "recordedAt": "2026-12-05T21:37:26Z",
+  "recordedBy": "maintainer",
+  "context": "default",
+  "serverVersion": "v1.36.3+k3s1",
+  "pinned": { "operatorVersion": "0.95.2", "crdChart": "prometheus-operator-crds 33.0.2" },
+  "mode": "OWNED",
+  "crds": []
+}
+```
+
+Consequences of the recorded OWNED mode:
+
+- The OWNED precondition for Part B is satisfied: the CRD workspace
+  `omnivise-iot-homelab-monitoring-crds` and `infra/homelab-monitoring-crds` may
+  now be created. They do not exist yet; Part B is implemented in a later task.
+- Pre-apply gate P9 no longer fails on a PENDING mode. For the OWNED path the
+  stack still must not be applied until the CRD root has been applied and P8
+  confirms the 10 CRDs (see [P9](#pre-apply-gates-p1p13)).
 
 The k3s version recorded here is the gate evidence for
 `kubernetesCompatibility.homelabTarget` in `monitoring/versions.yaml`. Updating
@@ -603,4 +632,6 @@ kubectl --context "$CTX" -n kube-system delete service/kube-prometheus-stack-kub
 - #147: live acceptance and footprint measurement, including storage, which may
   adjust the storage target.
 - Part B (`infra/homelab-monitoring-crds`) is implemented only after an OWNED
-  gate result and the Q10 confirmation are recorded.
+  gate result and the Q10 confirmation are recorded. Both are now recorded (see
+  [Recorded gate result](#recorded-gate-result)), so Part B is unblocked and is
+  the next implementation task; it has not been implemented yet.
