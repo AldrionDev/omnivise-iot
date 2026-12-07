@@ -22,7 +22,9 @@ the Terraform root passes to Helm:
 ```bash
 monitoring/scripts/install-tools.sh                  # pinned Helm CLI 3.22.1, yq
 chart="$(monitoring/scripts/fetch-chart.sh stack)"   # sha256-verified kube-prometheus-stack 93.9.0
-# Storage overlay = local.prometheus_storage_values in infra/homelab-monitoring/locals.tf
+# Runtime overlay = local.homelab_runtime_values in infra/homelab-monitoring/locals.tf
+# (Prometheus storage + Grafana probe/preinstall tuning; only the storage keys
+#  affect this budget — probes and grafana.ini carry no requests/limits)
 monitoring/.tools/bin/helm template kube-prometheus-stack "$chart" --namespace monitoring \
   -f monitoring/values/base.yaml \
   -f monitoring/values/homelab.yaml \

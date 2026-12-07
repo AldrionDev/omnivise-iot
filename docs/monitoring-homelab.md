@@ -435,7 +435,9 @@ saved-plan JSON is the authoritative evidence for the planned resource types.
 ## Prometheus storage
 
 Terraform layers this overlay after the #145 values
-(`local.prometheus_storage_values` in `infra/homelab-monitoring/locals.tf`):
+(`local.homelab_runtime_values` in `infra/homelab-monitoring/locals.tf`; the
+same overlay also carries the Grafana runtime tuning documented in
+[Grafana cold-start and probe tuning](#grafana-cold-start-and-probe-tuning)):
 
 | Setting | Value |
 |---|---|
@@ -615,6 +617,103 @@ EOF
 # Only if checks 1-4 pass, and after explicit approval:
 kubectl --context "$CTX" -n kube-system delete service/kube-prometheus-stack-kubelet endpoints/kube-prometheus-stack-kubelet
 ```
+
+## Grafana cold-start and probe tuning
+
+The homelab runtime overlay (`local.homelab_runtime_values`) carries, besides
+the Prometheus storage settings, three Grafana runtime values:
+
+| Key | Value | Why |
+|---|---|---|
+| `grafana."grafana.ini".plugins.preinstall_disabled` | `true` | The cluster has no reliable egress to grafana.com; the chart's background plugin preinstall otherwise loops on `context deadline exceeded`. |
+| `grafana.startupProbe` | `/api/health` on port `grafana`, `periodSeconds=10`, `timeoutSeconds=10`, `failureThreshold=30` | See finding below. |
+| `grafana.readinessProbe` | `/api/health` on port `grafana`, `periodSeconds=10`, `timeoutSeconds=10`, `failureThreshold=3` | See finding below. |
+
+**Finding.** Grafana 13.3.1 runs the app-platform apiserver, unified storage and
+in-memory bleve search indexing at cold start. Under the fixed homelab limits
+(250m CPU / 256Mi memory, owned by `monitoring/values/homelab.yaml` and out of
+scope for #146) the HTTP server binds only after ~90–120s and `/api/health` is
+briefly starved while the indexes build. A warm `/api/health` answers in
+single-digit ms, but the chart-default per-probe timeouts (startup 3s,
+readiness 1s) expired during that window, so the startup probe repeatedly killed
+and restarted the container in a loop that never converged inside Helm's 600s
+`wait`. Only the per-probe `timeoutSeconds` is widened; the 300s startup budget
+(`periodSeconds × failureThreshold`) and the readiness failure count are
+unchanged, so a genuinely unhealthy Grafana is still caught. The fail-closed
+Terraform test pins the overlay to exactly these keys, so the overlay can carry
+only Prometheus storage plus these three Grafana values.
+
+## Backend metrics prerequisite (deliberate image exception)
+
+The `job="backend"` Prometheus target scrapes the OmniVise backend `/metrics`
+endpoint (Javalin `GET /metrics`, PrometheusMeterRegistry), added in #144
+(merge `22bd922`). The homelab was running `…/omnivise-iot/backend:64f919f…`
+(PR #143, main), which predates #144, so the target returned HTTP 404. The
+ServiceMonitor contract (`port: http`, `path: /metrics`) was already correct and
+was not changed.
+
+Because #144 is not on `main` and the homelab image pipeline is a `main`-only
+single writer, the backend image was rebuilt and pushed as a **deliberate,
+documented backend-only exception** to that model:
+
+- image `192.168.1.197:5000/omnivise-iot/backend:22bd9221db477c7edb7753f79d1451f079578613`
+  (full #144 merge SHA; `backend/` tree is byte-identical from `22bd922` to the
+  branch HEAD), manifest digest `sha256:00b4920946e9…`;
+- frontend and simulator were left at `64f919f…` — only the backend changed;
+- the tag was verified absent before the push, so nothing was overwritten; it is
+  not a `main`-pipeline artifact.
+
+`infra/homelab` then updated its immutable `backend_image_ref` to that tag. The
+saved plan was **2 add / 1 change / 0 destroy**: the backend Deployment image
+(`64f919f…` → `22bd9221…`), plus the two one-shot MongoDB bootstrap Jobs
+(`mongodb-bootstrap`, `mongodb-application-bootstrap`), which are TTL-cleaned
+from the cluster after completion and which the backend Deployment `depends_on`.
+Recreating them is idempotent and non-destructive: the replica-set bootstrap
+no-ops on an already-initialised set, and the application bootstrap validates the
+existing database and exits without reseeding — confirmed live (*"existing state
+is complete and consistent — nothing to do"*, 5 devices / 15.5M readings / 5
+alert rules preserved). Both Jobs have `ttl_seconds_after_finished = 600`, so a
+later plan will again show them as absent; that drift is expected.
+
+## Shared registry recovery (prerequisite)
+
+Pushing the backend image required the shared `homelab-registry` (registry:2.8.3,
+defined by `homelab-platform/registry/docker-compose.yml`, also used by homeops
+and homestreamlab). It had lost its bridge network endpoint — the process was
+healthy on its own loopback, but host `192.168.1.197:5000` was not listening and
+the container was not attached to `homelab-registry_default`. A plain
+`docker restart` did not reattach the user-defined network. The recovery that
+worked, from the `homelab-platform` repo root:
+
+```sh
+docker compose -f registry/docker-compose.yml --env-file .env up -d --force-recreate
+```
+
+`HOST_LAN_IP=192.168.1.197` comes from `homelab-platform/.env` (repo root);
+`--env-file .env` is mandatory because Compose resolves a bare `.env` relative to
+`registry/`, not the repo root (omitting it caused the earlier
+`HOST_LAN_IP is missing` failure). The named volume `homelab-registry-data` is
+preserved; never use `down -v`. After recovery `/v2/` returned `{}` and the
+catalog was intact.
+
+## Live acceptance (recorded)
+
+Recorded 2026-12-07 on `feat/146-homelab-monitoring`, context `default`, after
+the backend prerequisite above was applied.
+
+| Check | Result |
+|---|---|
+| Helm releases | `kube-prometheus-stack` rev 4 **deployed**; `prometheus-operator-crds` **deployed** |
+| Monitoring pods | grafana 2/2 (0 restarts), kube-state-metrics 1/1, operator 1/1, node-exporter 1/1, prometheus 2/2 |
+| Prometheus Operator CRDs | exactly **10**, all `Established=True`, all owned by `prometheus-operator-crds` (0 by the stack) |
+| Prometheus PVC | **Bound**, 5Gi, RWO, local-path |
+| ServiceMonitors | 9 (apiserver, coredns, grafana, kubelet, kube-state-metrics, operator, prometheus, node-exporter, backend) |
+| Prometheus targets | **all UP**: apiserver, backend, coredns, grafana, kubelet (×3), kube-state-metrics, prometheus-operator, node-exporter, prometheus (×2) |
+| PrometheusRules | `omnivise-backend` (1) + `omnivise-platform` (9), all `health=ok` — exactly the repository-owned alert contract |
+| Grafana | `/api/health` ok; datasource health *"Successfully queried the Prometheus API."*; dashboards `omnivise-backend-red-jvm` and `omnivise-platform-health` provisioned |
+| backend `/metrics` | HTTP 200, `text/plain; version=0.0.4`, JVM/process/Jetty metrics present |
+| Cluster-scoped ownership | only the expected 4 stack ClusterRole/ClusterRoleBinding pairs; no stack-owned CRDs or webhooks |
+| ResourceQuota | `monitoring-budget` within limits; storage 5Gi/5Gi and pvc 1/1 (exactly provisioned — no headroom for a second/larger PVC without a platform quota change) |
 
 ## Known risks handed over from #145
 
