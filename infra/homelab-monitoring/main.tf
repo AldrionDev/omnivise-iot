@@ -29,5 +29,5 @@ resource "helm_release" "kube_prometheus_stack" {
   atomic      = false
   max_history = 5
 
-  values = concat(local.contract_values, [local.prometheus_storage_values])
+  values = concat(local.contract_values, [local.homelab_runtime_values])
 }

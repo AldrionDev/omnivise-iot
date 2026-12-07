@@ -89,7 +89,7 @@ run "values_layering" {
 
   assert {
     condition     = length(helm_release.kube_prometheus_stack.values) == 4
-    error_message = "Exactly four values layers are expected: base, homelab, generated content, storage overlay."
+    error_message = "Exactly four values layers are expected: base, homelab, generated content, homelab runtime overlay."
   }
 
   assert {
@@ -108,18 +108,37 @@ run "values_layering" {
   }
 
   assert {
-    condition     = helm_release.kube_prometheus_stack.values[3] == local.prometheus_storage_values
-    error_message = "Layer 4 must be the Terraform-generated Prometheus storage overlay."
+    condition     = helm_release.kube_prometheus_stack.values[3] == local.homelab_runtime_values
+    error_message = "Layer 4 must be the Terraform-generated homelab runtime overlay."
   }
 
-  # The overlay may carry storage settings only, so it cannot override contract semantics.
+
+  # The homelab runtime overlay may only contain Prometheus storage settings
+  # plus the Grafana plugin-preinstall disable and the startup/readiness probes
+  # retuned for slow, egress-constrained, CPU-limited homelab startup.
   assert {
     condition = (
-      keys(yamldecode(helm_release.kube_prometheus_stack.values[3])) == ["prometheus"] &&
+      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]))) == toset(["grafana", "prometheus"]) &&
       keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).prometheus) == ["prometheusSpec"] &&
-      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).prometheus.prometheusSpec)) == toset(["retentionSize", "storageSpec", "persistentVolumeClaimRetentionPolicy"])
+      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).prometheus.prometheusSpec)) == toset(["retentionSize", "storageSpec", "persistentVolumeClaimRetentionPolicy"]) &&
+      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana)) == toset(["grafana.ini", "readinessProbe", "startupProbe"]) &&
+      keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana["grafana.ini"]) == ["plugins"] &&
+      keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana["grafana.ini"].plugins) == ["preinstall_disabled"] &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana["grafana.ini"].plugins.preinstall_disabled == true &&
+      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe)) == toset(["httpGet", "periodSeconds", "timeoutSeconds", "failureThreshold"]) &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe.httpGet.path == "/api/health" &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe.httpGet.port == "grafana" &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe.periodSeconds == 10 &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe.timeoutSeconds == 10 &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.startupProbe.failureThreshold == 30 &&
+      toset(keys(yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe)) == toset(["httpGet", "periodSeconds", "timeoutSeconds", "failureThreshold"]) &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe.httpGet.path == "/api/health" &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe.httpGet.port == "grafana" &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe.periodSeconds == 10 &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe.timeoutSeconds == 10 &&
+      yamldecode(helm_release.kube_prometheus_stack.values[3]).grafana.readinessProbe.failureThreshold == 3
     )
-    error_message = "The storage overlay must contain only prometheus.prometheusSpec.{retentionSize,storageSpec,persistentVolumeClaimRetentionPolicy}."
+    error_message = "The homelab runtime overlay may contain only Prometheus storage settings, grafana.ini.plugins.preinstall_disabled=true, and the exact Grafana startupProbe and readinessProbe contracts."
   }
 }
 
@@ -163,9 +182,9 @@ run "contract_values_not_overridden" {
   assert {
     condition = (
       yamldecode(helm_release.kube_prometheus_stack.values[0]).grafana["grafana.ini"]["auth.anonymous"].enabled == false &&
-      alltrue([for i in [1, 2, 3] : try(yamldecode(helm_release.kube_prometheus_stack.values[i]).grafana["grafana.ini"], null) == null])
+      alltrue([for i in [1, 2, 3] : try(yamldecode(helm_release.kube_prometheus_stack.values[i]).grafana["grafana.ini"]["auth.anonymous"], null) == null])
     )
-    error_message = "Grafana anonymous access must be disabled (base.yaml) and grafana.ini not overridden by a later layer."
+    error_message = "Grafana anonymous access must be disabled (base.yaml) and auth.anonymous not overridden by a later layer (the homelab runtime overlay's grafana.ini carries only plugins.preinstall_disabled)."
   }
 
   assert {

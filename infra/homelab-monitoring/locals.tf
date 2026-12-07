@@ -36,7 +36,7 @@ locals {
     whenScaled  = "Retain"
   }
 
-  prometheus_storage_values = yamlencode({
+  homelab_runtime_values = yamlencode({
     prometheus = {
       prometheusSpec = {
         retentionSize = local.prometheus_retention_size
@@ -54,6 +54,47 @@ locals {
           }
         }
         persistentVolumeClaimRetentionPolicy = local.prometheus_pvc_retention_policy
+      }
+    }
+    grafana = {
+      # Disable the chart's background plugin preinstall: the homelab cluster has
+      # no reliable egress to grafana.com, so the preinstall loops on context
+      # deadline exceeded and the pod never passes its startupProbe.
+      "grafana.ini" = {
+        plugins = {
+          preinstall_disabled = true
+        }
+      }
+      # Grafana 13.3.1 runs the app-platform apiserver, unified storage and
+      # in-memory bleve search indexing during cold start. Under the fixed
+      # homelab limits (250m CPU / 256Mi memory, owned by
+      # monitoring/values/homelab.yaml and out of scope here) the HTTP server
+      # binds only after ~90-120s and /api/health is briefly starved while the
+      # search indexes build. A warm /api/health answers in single-digit ms, but
+      # the default per-probe timeouts (startup 3s, readiness 1s) expire during
+      # that cold-start window, so the startup probe repeatedly killed and
+      # restarted the container in a loop that never converged inside Helm's 600s
+      # wait. Only the per-probe timeoutSeconds is widened so a CPU-contended
+      # health check still completes; the 300s startup budget
+      # (periodSeconds * failureThreshold) and the readiness failure count are
+      # unchanged, so a genuinely unhealthy Grafana is still caught.
+      startupProbe = {
+        httpGet = {
+          path = "/api/health"
+          port = "grafana"
+        }
+        periodSeconds    = 10
+        timeoutSeconds   = 10
+        failureThreshold = 30
+      }
+      readinessProbe = {
+        httpGet = {
+          path = "/api/health"
+          port = "grafana"
+        }
+        periodSeconds    = 10
+        timeoutSeconds   = 10
+        failureThreshold = 3
       }
     }
   })
