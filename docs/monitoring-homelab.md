@@ -649,8 +649,10 @@ restart. #153 resized the homelab `grafana` container in
 `monitoring/values/homelab.yaml` to 100m / 500m CPU and 256Mi / 512Mi memory, and
 set the Grafana Deployment to `Recreate` so it fits the unchanged quota. The
 measurements and quota headroom are in `docs/monitoring-resource-budget.md`. The
-probe values above are unchanged. The controlled cold-start and node-restart
-proof is tracked in #153.
+probe values above are unchanged. The same document records the controlled
+proof, run on 2026-12-08: an in-place rollout, a fresh-DB cold start and a node
+restart. It also records the accepted residual risk that the memory limit is
+reached during bursts.
 
 ## Backend metrics prerequisite (deliberate image exception)
 
