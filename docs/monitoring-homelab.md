@@ -630,9 +630,9 @@ the Prometheus storage settings, three Grafana runtime values:
 | `grafana.readinessProbe` | `/api/health` on port `grafana`, `periodSeconds=10`, `timeoutSeconds=10`, `failureThreshold=3` | See finding below. |
 
 **Finding.** Grafana 13.3.1 runs the app-platform apiserver, unified storage and
-in-memory bleve search indexing at cold start. Under the fixed homelab limits
-(250m CPU / 256Mi memory, owned by `monitoring/values/homelab.yaml` and out of
-scope for #146) the HTTP server binds only after ~90–120s and `/api/health` is
+in-memory bleve search indexing at cold start. Under the homelab limits of that
+time (250m CPU / 256Mi memory, owned by `monitoring/values/homelab.yaml` and out
+of scope for #146) the HTTP server binds only after ~90–120s and `/api/health` is
 briefly starved while the indexes build. A warm `/api/health` answers in
 single-digit ms, but the chart-default per-probe timeouts (startup 3s,
 readiness 1s) expired during that window, so the startup probe repeatedly killed
@@ -642,6 +642,15 @@ and restarted the container in a loop that never converged inside Helm's 600s
 unchanged, so a genuinely unhealthy Grafana is still caught. The fail-closed
 Terraform test pins the overlay to exactly these keys, so the overlay can carry
 only Prometheus storage plus these three Grafana values.
+
+**Sizing follow-up (#153).** The 250m / 256Mi limits also proved to be a CPU
+ceiling, and the container was `OOMKilled` during a cold start after a node
+restart. #153 resized the homelab `grafana` container in
+`monitoring/values/homelab.yaml` to 100m / 500m CPU and 256Mi / 512Mi memory, and
+set the Grafana Deployment to `Recreate` so it fits the unchanged quota. The
+measurements and quota headroom are in `docs/monitoring-resource-budget.md`. The
+probe values above are unchanged. The controlled cold-start and node-restart
+proof is tracked in #153.
 
 ## Backend metrics prerequisite (deliberate image exception)
 

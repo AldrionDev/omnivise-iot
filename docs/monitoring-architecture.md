@@ -261,19 +261,21 @@ gate.
 
 **Initial sizing values.** These are not accepted capacity. The homelab footprint
 is measured in #147, and AWS sizing is refined in #148 and proven in #149. Both
-environments currently use the same baseline:
+environments use the same baseline, except the homelab `grafana` container. #153
+resized it from measured homelab evidence and set its Deployment to `Recreate`
+(`docs/monitoring-resource-budget.md`):
 
 | Container | CPU req / limit | Memory req / limit |
 |---|---|---|
 | prometheus | 100m / 500m | 512Mi / 1Gi |
 | config-reloader (sidecar; also the init container) | 10m / 50m | 25Mi / 50Mi |
 | prometheus-operator | 50m / 200m | 64Mi / 128Mi |
-| grafana | 50m / 250m | 128Mi / 256Mi |
+| grafana | 50m / 250m (homelab: 100m / 500m) | 128Mi / 256Mi (homelab: 256Mi / 512Mi) |
 | grafana-sc-datasources | 10m / 100m | 64Mi / 128Mi |
 | download-dashboards (init) | 10m / 50m | 32Mi / 64Mi |
 | kube-state-metrics | 20m / 100m | 64Mi / 128Mi |
 | node-exporter (per node) | 20m / 100m | 32Mi / 64Mi |
-| **Steady-state total, single node** (init containers excluded) | **260m / 1300m** | **889Mi / 1778Mi** |
+| **Steady-state total, single node** (init containers excluded) | **260m / 1300m** (homelab: 310m / 1550m) | **889Mi / 1778Mi** (homelab: 1017Mi / 2034Mi) |
 
 ## Known trade-offs and risks (handed to #146 / #148)
 
