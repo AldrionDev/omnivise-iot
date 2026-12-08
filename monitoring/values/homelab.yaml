@@ -23,9 +23,19 @@ prometheusOperator:
       limits: {cpu: 50m, memory: 50Mi}
 
 grafana:
+  # Corrected in #153 from measured homelab evidence (docs/monitoring-resource-budget.md,
+  # "Homelab Grafana sizing (#153)"): 250m / 256Mi was a proven CPU ceiling and was
+  # OOMKilled during cold start. The memory request is limit / 2 because the platform
+  # LimitRange allows at most a 2x memory limit/request ratio.
   resources:
-    requests: {cpu: 50m, memory: 128Mi}
-    limits: {cpu: 250m, memory: 256Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  # Recreate removes the Grafana rollout-surge pod, so the larger pod still fits the
+  # unchanged platform-owned monitoring ResourceQuota (see the budget doc). Accepted
+  # trade-off: a single replica on SQLite/emptyDir with provisioned dashboards is
+  # briefly unavailable during an upgrade.
+  deploymentStrategy:
+    type: Recreate
   sidecar:
     resources:
       requests: {cpu: 10m, memory: 64Mi}
