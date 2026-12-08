@@ -1,0 +1,35 @@
+# Documented empty-panel exceptions for the #147 dashboards check
+# (scripts/monitoring-acceptance.sh --check dashboards).
+#
+# After the harness load, every repository dashboard panel query must return a
+# non-empty result through the Grafana API. A panel query may appear here only
+# if live evidence shows that it is legitimately empty under the documented
+# harness load (for example, a 5xx ratio when the harness cannot provoke server
+# errors through the documented application interface).
+#
+# Entry format (every field is required; matching is exact):
+#   - dashboardUid: <uid from monitoring/dashboards/*.json>
+#     panelTitle: <panel title>
+#     refId: <target refId>
+#     rationale: <why the result is legitimately empty>
+#     evidence: <pointer to the run in docs/monitoring-acceptance-homelab.md>
+#
+# The harness fails if this file is missing or malformed, if an entry matches no
+# repository panel, or if a query returns a Grafana error (exceptions cover only
+# empty results, never errors). An entry is re-validated on every run: the
+# harness reports EMPTY_EXCEPTED when the query is empty, and a note when the
+# exception was not needed.
+exceptions:
+  - dashboardUid: omnivise-backend-red-jvm
+    panelTitle: 5xx error ratio
+    refId: A
+    rationale: >-
+      The documented application interface offers no safe, deterministic
+      acceptance stimulus that produces HTTP 5xx responses, so the 5xx series
+      the ratio is built from does not exist under the harness load. This
+      covers this single panel query only; it is not a general dashboard
+      exemption, and errors are never excepted.
+    evidence: >-
+      docs/monitoring-acceptance-homelab.md, "Phase 2 read-only dry run":
+      26/27 panel queries non-empty, only this one empty (diagnostic run,
+      not acceptance evidence). Must be re-validated in the accepted run.
