@@ -69,6 +69,7 @@ Declared routes resolve to their template:
 
 | Template                      | Example path                           |
 |-------------------------------|----------------------------------------|
+| `/api/devices`                | `/api/devices`                         |
 | `/api/devices/{deviceId}`     | `/api/devices/device-001`              |
 | `/api/sensors/latest`         | `/api/sensors/latest?deviceId=d-01`    |
 | `/api/sensors/history`        | `/api/sensors/history?deviceId=...`    |
